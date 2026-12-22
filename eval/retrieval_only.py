@@ -9,7 +9,7 @@ from time import perf_counter
 from eval.eval_functions import score_context
 from eval.evaluator_excel import read_items
 from financial_rag.agent import context_for
-from financial_rag.retrieval import Retrieval
+from financial_rag.retrieval import INITIAL_LIMIT, Retrieval
 
 
 def evaluate(dataset_path, limit):
@@ -35,7 +35,7 @@ def evaluate(dataset_path, limit):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset_path", type=Path)
-    parser.add_argument("-k", type=int, default=12)
+    parser.add_argument("-k", type=int, default=INITIAL_LIMIT)
     args = parser.parse_args()
     if args.k < 1:
         parser.error("k должно быть положительным")

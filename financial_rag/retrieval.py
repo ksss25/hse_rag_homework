@@ -14,6 +14,7 @@ from snowballstemmer import stemmer
 from financial_rag.corpus import INDEX_DIR, MODEL, VERSION, Page, embedder, file_hash
 
 
+INITIAL_LIMIT = 24
 BANKS = {
     "alfa": r"альфа[\s-]*банк\w*|alfa[\s-]*bank",
     "domrf": r"дом\s*[. ]?\s*рф|dom\.?rf",
@@ -30,8 +31,14 @@ PERIODS = {
     "3m": r"\b(?:3|три)\s+месяц|перв\w* квартал|31 марта",
     "6m": r"\b(?:6|шесть)\s+месяц|полугоди\w*|30 июня",
     "9m": r"\b(?:9|девять)\s+месяц|30 сентября",
-    "annual": r"годов\w*|31 декабря",
+    "annual": r"годов\w*|31 декабря|\bза 20\d\d год\b",
 }
+REPORT_TERMS = re.compile(
+    r"\b(?:обобщенн\w*|промежуточн\w*|консолидированн\w*|финансов\w*)\s+"
+    r"(?=(?:(?:обобщенн|промежуточн|консолидированн|финансов)\w*\s+)*отчетност)"
+    r"|\bотчетност\w*\b|\bмсфо\b"
+)
+DATE = re.compile(r"\b\d{1,2}\s+(?:декабря|июня|марта|сентября)\b")
 STEMMER = stemmer("russian")
 WORD = re.compile(r"(?u)\b[а-яa-z][а-яa-z0-9]+\b")
 STOP_WORDS = frozenset(
@@ -52,6 +59,16 @@ def normalized(text):
 
 def tokens(text):
     return [stem(word) for word in WORD.findall(normalized(text)) if word not in STOP_WORDS]
+
+
+def search_terms(query):
+    focus = normalized(query)
+    for pattern in BANKS.values():
+        focus = re.sub(pattern, " ", focus)
+    focus = REPORT_TERMS.sub(" ", focus)
+    focus = DATE.sub(" ", YEAR.sub(" ", focus))
+    focus = " ".join(focus.split())
+    return focus if len(tokens(focus)) >= 3 else query
 
 
 def ranked(values):
@@ -89,9 +106,10 @@ class Retrieval:
                           if bank in self.banks and re.search(pattern, scope)}
         years = set(YEAR.findall(scope))
         periods = {period for period, pattern in PERIODS.items() if re.search(pattern, scope)}
-        word = (self.word_matrix @ self.word.transform([query]).T).toarray().ravel()
-        char = (self.char_matrix @ self.char.transform([query]).T).toarray().ravel()
-        query_vector = next(self.encoder.query_embed(query))
+        focus = search_terms(query)
+        word = (self.word_matrix @ self.word.transform([focus]).T).toarray().ravel()
+        char = (self.char_matrix @ self.char.transform([focus]).T).toarray().ravel()
+        query_vector = next(self.encoder.query_embed(focus))
         dense = np.full(len(self.pages), -1.0, dtype=np.float32)
         np.maximum.at(dense, self.owners, self.vectors @ query_vector)
         eligible = np.asarray([
@@ -114,7 +132,7 @@ class Retrieval:
         return list(order), selected_banks
 
     @traceable(name="Поиск страниц", run_type="retriever")
-    def search(self, queries, question, limit=12, exclude=()):
+    def search(self, queries, question, limit=INITIAL_LIMIT, exclude=()):
         votes = defaultdict(float)
         groups = set()
         for query in dict.fromkeys(queries):
